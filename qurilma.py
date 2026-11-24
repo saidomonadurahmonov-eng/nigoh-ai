@@ -111,46 +111,106 @@ def _port_ochiq(ip, port=80, timeout=0.4):
         s.close()
 
 
+def lokal_tarmoqlar():
+    """Shu kompyuter ulangan lokal tarmoqlar ("a.b.c" boshlari). Kompyuter ham
+    Wi-Fi'ga, ham kabelga ulangan bo'lsa ikkalasi ham tekshiriladi."""
+    ips = []
+    try:
+        ips.append(lokal_ip())                       # asosiy (internet) tarmog'i birinchi
+    except OSError:
+        pass
+    try:
+        ips += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
+    bazalar = []
+    for ip in ips:
+        if ip.startswith(("127.", "169.254.")):
+            continue
+        b = ".".join(ip.split(".")[:3])
+        if b not in bazalar:
+            bazalar.append(b)
+    return bazalar[:4]
+
+
 def nomzodlar():
-    """Tarmoqda 80- yoki 554-porti ochiq qurilmalar (NVR/kamera bo'lishi mumkin)."""
-    baza = ".".join(lokal_ip().split(".")[:3])
-    ips = [f"{baza}.{i}" for i in range(1, 255)]
+    """Lokal tarmoq(lar)da 80- yoki 554-porti ochiq qurilmalar (NVR/kamera bo'lishi mumkin)."""
+    ips = [f"{b}.{i}" for b in lokal_tarmoqlar() for i in range(1, 255)]
     with ThreadPoolExecutor(64) as ex:
         p80 = list(ex.map(lambda i: _port_ochiq(i, 80), ips))
         p554 = list(ex.map(lambda i: _port_ochiq(i, 554), ips))
     return [ip for ip, a, b in zip(ips, p80, p554) if a or b]
 
 
-def kanallarni_ol(ip, login, parol):
-    """ISAPI orqali kameralar ro'yxati. Muvaffaqiyatsiz bo'lsa None."""
+def isapi_sinov(ip, login, parol):
+    """Bitta manzilni ISAPI orqali sinaydi -> (holat, kanallar):
+    "ok" — kirildi; "parol" — qurilma bor, lekin login/parol xato;
+    "qulf" — ko'p xato urinishdan qulflangan; "yoq" — ISAPI qurilma emas."""
     try:
         r = requests.get(f"http://{ip}/ISAPI/Streaming/channels",
                          auth=HTTPDigestAuth(login, parol), timeout=8)
-        if r.status_code != 200 or "StreamingChannel" not in r.text:
-            return None
-        idlar = {int(m) // 100 for m in re.findall(r"<id>(\d+)</id>", r.text)}
-        return sorted(k for k in idlar if k > 0)
     except requests.RequestException:
-        return None
+        return "yoq", []
+    if r.status_code == 200 and "StreamingChannel" in r.text:
+        idlar = {int(m) // 100 for m in re.findall(r"<id>(\d+)</id>", r.text)}
+        return "ok", sorted(k for k in idlar if k > 0)
+    if r.status_code == 401:
+        return ("qulf" if re.search(r"<lockStatus>\s*lock", r.text, re.I) else "parol"), []
+    return "yoq", []
 
 
-def nvr_top(login, parol):
-    """Tarmoqdan NVR/kamerani topib, kanallar ro'yxatini qaytaradi."""
-    for ip in nomzodlar():
-        kanallar = kanallarni_ol(ip, login, parol)
-        if kanallar:
-            return ip, kanallar
-    return None, []
+def kanallarni_ol(ip, login, parol):
+    """ISAPI orqali kameralar ro'yxati. Muvaffaqiyatsiz bo'lsa None."""
+    holat, kanallar = isapi_sinov(ip, login, parol)
+    return kanallar if holat == "ok" and kanallar else None
+
+
+def nvr_top(login, parol, ip=None):
+    """Videoyozgichni topadi -> (ip, kanallar, tashxis).
+
+    ip berilsa faqat o'sha tekshiriladi; aks holda tarmoq skanerlanadi va ENG KO'P
+    kanalli qurilma tanlanadi — shunda alohida kamera emas, videoyozgichning o'zi
+    olinadi. tashxis = {"parol": [...], "qulf": [...]} — topilmasa sababini aytish uchun.
+    Har qurilmaga faqat BITTA urinish qilinadi (qulflanib qolmasin)."""
+    royxat = [ip] if ip else nomzodlar()
+    with ThreadPoolExecutor(16) as ex:
+        natijalar = list(ex.map(lambda i: isapi_sinov(i, login, parol), royxat))
+    eng, eng_k, tashxis = None, [], {"parol": [], "qulf": []}
+    for manzil, (holat, kanallar) in zip(royxat, natijalar):
+        if holat == "ok" and len(kanallar) > len(eng_k):
+            eng, eng_k = manzil, kanallar
+        elif holat in tashxis:
+            tashxis[holat].append(manzil)
+    return eng, eng_k, tashxis
 
 
 # ---------------- topshiriqlar ----------------
 def job_nvr_sozlash(payload):
     login = payload.get("login", "admin")
     parol = payload.get("parol", "")
-    print("[qurilma] tarmoq skanerlanmoqda...", flush=True)
-    ip, kanallar = nvr_top(login, parol)
+    berilgan = (payload.get("ip") or "").strip() or None
+    print("[qurilma] videoyozgich qidirilmoqda"
+          + (f" ({berilgan})" if berilgan else " — tarmoq skanerlanmoqda") + "...",
+          flush=True)
+    ip, kanallar, tashxis = nvr_top(login, parol, berilgan)
     if not ip:
-        return {"ok": False, "xabar": "NVR topilmadi yoki parol xato"}
+        if tashxis["qulf"]:
+            xabar = (f"videoyozgich ({tashxis['qulf'][0]}) vaqtincha qulflangan — ko'p "
+                     "noto'g'ri urinish bo'lgan. 30 daqiqa kutib, to'g'ri parol bilan "
+                     "qayta urining")
+        elif tashxis["parol"]:
+            xabar = (f"videoyozgich topildi ({', '.join(tashxis['parol'][:3])}), "
+                     "lekin login yoki parol noto'g'ri")
+        elif berilgan:
+            xabar = (f"{berilgan} manzilida videoyozgich javob bermadi — manzilni va "
+                     "kompyuter shu tarmoqda ekanini tekshiring")
+        else:
+            xabar = ("videoyozgich tarmoqda topilmadi ("
+                     + ", ".join(b + ".x" for b in lokal_tarmoqlar())
+                     + " tekshirildi). Kompyuter kameralar bilan bir tarmoqda "
+                       "ekanini tekshiring yoki manzilni qo'lda yozing")
+        print(f"[qurilma] {xabar}", flush=True)
+        return {"ok": False, "xabar": xabar}
     holat_yoz({"nvr": {"ip": ip, "user": login, "pass": parol}})
     print(f"[qurilma] NVR topildi: {ip}, {len(kanallar)} kamera", flush=True)
     return {"ok": True, "ip": ip,
@@ -339,6 +399,14 @@ class Tahlil:
         self.p = None
 
 
+def obuna_faolmi(javob, oldingi=True):
+    """Heartbeat javobidan obuna holati. Faqat aniq True/False qabul qilinadi;
+    javob tushunarsiz bo'lsa oldingi holat saqlanadi."""
+    if isinstance(javob, dict) and isinstance(javob.get("faol"), bool):
+        return javob["faol"]
+    return oldingi
+
+
 # ---------------- kodni ko'rsatish ----------------
 def bot_nomi(javob=None):
     """Qaysi botga yozish kerakligi: bulut aytgani > yonidagi bot.txt > bo'sh."""
@@ -397,6 +465,7 @@ def main():
     tahlil = Tahlil()
     oxirgi_kod = None
     oxirgi_hb = 0.0
+    obuna_faol = True         # bulut aniq "faol emas" demaguncha ishlayveradi
 
     while True:
         # 1) Ulanmagan bo'lsa — ro'yxatdan o'tib kodni ko'rsatamiz
@@ -451,22 +520,28 @@ def main():
                 except requests.RequestException:
                     pass
 
-        # 3) Tahlil ishlayaptimi (sozlama tayyor bo'lsa)
-        if os.path.exists(CONFIG) and holat_ol().get("nvr"):
-            tahlil.boshla()
-
-        # 4) Heartbeat
+        # 3) Heartbeat — bulut obuna holatini ham shu yerda aytadi
         if time.time() - oxirgi_hb > 30:
             oxirgi_hb = time.time()
             try:
                 res = requests.post(f"{BULUT}/device/heartbeat", headers=hdr,
                                     json={"tahlil": tahlil.ishlayaptimi(),
                                           "versiya": VERSIYA}, timeout=20).json()
-                if res.get("faol") is False and tahlil.ishlayaptimi():
-                    print("[qurilma] obuna faol emas - tahlil to'xtatildi", flush=True)
-                    tahlil.toxtat()
+                yangi = obuna_faolmi(res, obuna_faol)
+                if yangi != obuna_faol:
+                    obuna_faol = yangi
+                    print("[qurilma] obuna faollashdi - tahlil ishga tushadi" if yangi
+                          else "[qurilma] obuna faol emas - tahlil to'xtatildi",
+                          flush=True)
             except (requests.RequestException, ValueError):
-                pass
+                pass                     # aloqa yo'q — oxirgi ma'lum holat saqlanadi
+
+        # 4) Tahlil: obuna faol va sozlama tayyor bo'lsa ishlaydi, aks holda
+        #    to'xtab TURADI (ilgari har 30 soniyada o'chib-yonib turardi).
+        if not obuna_faol:
+            tahlil.toxtat()
+        elif os.path.exists(CONFIG) and holat_ol().get("nvr"):
+            tahlil.boshla()
         time.sleep(3)
 
 

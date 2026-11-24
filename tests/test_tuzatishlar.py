@@ -190,6 +190,186 @@ with tempfile.TemporaryDirectory() as vaqt:
         if asl_env:
             os.environ["BULUT_URL"] = asl_env
 
+# ---------------------------------------------------------------- 7. obuna
+print("7. Obuna faol emas — tahlil to'xtab TURADI (o'chib-yonmaydi)")
+import time as _vaqt  # noqa: E402
+
+import requests as _req  # noqa: E402
+
+tekshir("aniq False -> faol emas", qurilma.obuna_faolmi({"faol": False}) is False)
+tekshir("aniq True -> faol", qurilma.obuna_faolmi({"faol": True}, False) is True)
+tekshir("tushunarsiz javob -> oldingi holat",
+        qurilma.obuna_faolmi({}, False) is False and qurilma.obuna_faolmi(None) is True
+        and qurilma.obuna_faolmi({"faol": "yoq"}, True) is True)
+
+
+class _SoxtaTahlil:
+    def __init__(self):
+        self.ishlayapti, self.boshlandi, self.toxtadi = False, 0, 0
+
+    def ishlayaptimi(self):
+        return self.ishlayapti
+
+    def boshla(self):
+        if not self.ishlayapti:
+            self.ishlayapti, self.boshlandi = True, self.boshlandi + 1
+
+    def toxtat(self):
+        if self.ishlayapti:
+            self.toxtadi += 1
+        self.ishlayapti = False
+
+
+class _Javob:
+    def __init__(self, d):
+        self.d = d
+
+    def json(self):
+        return self.d
+
+
+def aylantir(faollar, qadamlar=40):
+    """qurilma.main() ni soxta bulut bilan aylantiradi (har qadam = 3 soniya).
+    faollar — ketma-ket heartbeat javoblari; "uzilish" = bulutga ulanib bo'lmadi."""
+    soat, hb, qadam, tah = [1000.0], [0], [0], _SoxtaTahlil()
+
+    def get(url, **kw):
+        return _Javob({"sozlama": None, "job": None})
+
+    def post(url, **kw):
+        if url.endswith("/device/heartbeat"):
+            f = faollar[min(hb[0], len(faollar) - 1)]
+            hb[0] += 1
+            if f == "uzilish":
+                raise _req.ConnectionError("sinov: bulut yo'q")
+            return _Javob({"ok": True, "faol": f})
+        return _Javob({})
+
+    def sleep(s):
+        soat[0] += s
+        qadam[0] += 1
+        if qadam[0] >= qadamlar:
+            raise KeyboardInterrupt
+
+    asl = (_req.get, _req.post, _vaqt.sleep, _vaqt.time, qurilma.Tahlil,
+           qurilma.yagona_nusxa, qurilma.BULUT)
+    with tempfile.TemporaryDirectory() as vaqt:
+        os.chdir(vaqt)
+        try:
+            qurilma.holat_yoz({"device_id": "ucSINOV", "token": "tok",
+                               "nvr": {"ip": "10.0.0.5", "user": "a", "pass": "p"}})
+            open("config.yaml", "w", encoding="utf-8").write("cameras: {}\n")
+            _req.get, _req.post, _vaqt.sleep = get, post, sleep
+            _vaqt.time = lambda: soat[0]
+            qurilma.Tahlil = lambda: tah
+            qurilma.yagona_nusxa = lambda *a, **k: object()
+            qurilma.BULUT = "https://sinov.example"
+            try:
+                qurilma.main()
+            except KeyboardInterrupt:
+                pass
+        finally:
+            (_req.get, _req.post, _vaqt.sleep, _vaqt.time, qurilma.Tahlil,
+             qurilma.yagona_nusxa, qurilma.BULUT) = asl
+            os.chdir(ILDIZ)
+    return tah.boshlandi, tah.toxtadi, hb[0]
+
+
+b, t_, n = aylantir([False])
+tekshir("doim faol emas: tahlil bir marta ham ishga tushmaydi",
+        (b, t_) == (0, 0) and n >= 3, f"boshlandi={b} to'xtadi={t_} heartbeat={n}")
+b, t_, n = aylantir([True])
+tekshir("doim faol: bir marta ishga tushadi, to'xtamaydi", (b, t_) == (1, 0), f"{b},{t_}")
+b, t_, n = aylantir([True, False, False, True])
+tekshir("faol -> emas -> emas -> faol: 1 marta to'xtab, qayta tushadi",
+        (b, t_) == (2, 1), f"boshlandi={b} to'xtadi={t_} heartbeat={n}")
+b, t_, n = aylantir(["uzilish"])
+tekshir("bulut uzilgan: tahlil ishlayveradi", (b, t_) == (1, 0), f"{b},{t_}")
+b, t_, n = aylantir([False, "uzilish", "uzilish"])
+tekshir("faol emas, keyin aloqa uzildi: to'xtaganicha turadi", (b, t_) == (0, 0), f"{b},{t_}")
+
+# ---------------------------------------------------------------- 8. videoyozgichni topish
+print("8. Videoyozgichni topish")
+
+
+class _Xttp:
+    def __init__(self, kod, matn=""):
+        self.status_code, self.text = kod, matn
+
+
+XML = ("<StreamingChannelList><StreamingChannel><id>101</id></StreamingChannel>"
+       "<StreamingChannel><id>102</id></StreamingChannel>"
+       "<StreamingChannel><id>201</id></StreamingChannel></StreamingChannelList>")
+asl_get = _req.get
+try:
+    _req.get = lambda url, **kw: _Xttp(200, XML)
+    tekshir("ISAPI javobidan kanallar o'qiladi", qurilma.isapi_sinov("x", "a", "p") == ("ok", [1, 2]))
+    _req.get = lambda url, **kw: _Xttp(401, "<userCheck><statusString>Unauthorized</statusString></userCheck>")
+    tekshir("401 -> parol xato", qurilma.isapi_sinov("x", "a", "p") == ("parol", []))
+    _req.get = lambda url, **kw: _Xttp(401, "<userCheck><lockStatus>lock</lockStatus><unlockTime>1800</unlockTime></userCheck>")
+    tekshir("401 + lock -> qulflangan", qurilma.isapi_sinov("x", "a", "p") == ("qulf", []))
+    _req.get = lambda url, **kw: _Xttp(404, "yo'q")
+    tekshir("boshqa qurilma -> yo'q", qurilma.isapi_sinov("x", "a", "p") == ("yoq", []))
+
+    def _uzilgan(url, **kw):
+        raise _req.ConnectionError("yo'q")
+    _req.get = _uzilgan
+    tekshir("javob bermasa -> yo'q", qurilma.isapi_sinov("x", "a", "p") == ("yoq", []))
+finally:
+    _req.get = asl_get
+
+asl_sinov, asl_nomzod, asl_tarmoq = qurilma.isapi_sinov, qurilma.nomzodlar, qurilma.lokal_tarmoqlar
+qurilma.lokal_tarmoqlar = lambda: ["192.168.0"]
+chaqirildi = []
+
+
+def _soxta_tarmoq(javoblar):
+    qurilma.nomzodlar = lambda: (chaqirildi.append("skan") or list(javoblar))
+    qurilma.isapi_sinov = lambda ip, login, parol: javoblar.get(ip, ("yoq", []))
+
+
+try:
+    _soxta_tarmoq({"192.168.0.1": ("yoq", []), "192.168.0.20": ("ok", [1]),
+                   "192.168.0.64": ("ok", list(range(1, 13))), "192.168.0.21": ("ok", [1])})
+    ip, kan, tx = qurilma.nvr_top("admin", "p")
+    tekshir("skanda eng ko'p kanalli qurilma tanlanadi (kamera emas, videoyozgich)",
+            ip == "192.168.0.64" and len(kan) == 12, f"{ip} {kan}")
+    chaqirildi.clear()
+    ip, kan, tx = qurilma.nvr_top("admin", "p", "192.168.0.20")
+    tekshir("manzil qo'lda berilsa skan qilinmaydi", ip == "192.168.0.20" and not chaqirildi)
+
+    with tempfile.TemporaryDirectory() as vaqt:
+        os.chdir(vaqt)
+        try:
+            r = qurilma.job_nvr_sozlash({"login": "admin", "parol": "p"})
+            tekshir("topilsa: manzil va kameralar qaytadi",
+                    r.get("ok") and r["ip"] == "192.168.0.64" and len(r["kameralar"]) == 12)
+            tekshir("topilgan manzil qurilmada saqlanadi",
+                    qurilma.holat_ol().get("nvr", {}).get("ip") == "192.168.0.64")
+            _soxta_tarmoq({"192.168.0.64": ("parol", [])})
+            r = qurilma.job_nvr_sozlash({"login": "admin", "parol": "xato"})
+            tekshir("parol xato: aniq aytiladi",
+                    r["ok"] is False and "192.168.0.64" in r["xabar"] and "parol noto'g'ri" in r["xabar"], r["xabar"])
+            _soxta_tarmoq({"192.168.0.64": ("qulf", [])})
+            r = qurilma.job_nvr_sozlash({"login": "admin", "parol": "xato"})
+            tekshir("qulflangan: aniq aytiladi", r["ok"] is False and "qulflangan" in r["xabar"], r["xabar"])
+            _soxta_tarmoq({"192.168.0.1": ("yoq", [])})
+            r = qurilma.job_nvr_sozlash({"login": "admin", "parol": "p"})
+            tekshir("topilmasa: qaysi tarmoq tekshirilgani aytiladi",
+                    r["ok"] is False and "192.168.0.x" in r["xabar"] and "qo'lda" in r["xabar"], r["xabar"])
+            r = qurilma.job_nvr_sozlash({"login": "admin", "parol": "p", "ip": "10.9.9.9"})
+            tekshir("berilgan manzil javob bermasa: o'sha manzil aytiladi",
+                    r["ok"] is False and "10.9.9.9" in r["xabar"], r["xabar"])
+        finally:
+            os.chdir(ILDIZ)
+finally:
+    qurilma.isapi_sinov, qurilma.nomzodlar, qurilma.lokal_tarmoqlar = asl_sinov, asl_nomzod, asl_tarmoq
+
+tarmoqlar = qurilma.lokal_tarmoqlar()
+tekshir("lokal tarmoqlar aniqlanadi (127.x va 169.254.x siz)",
+        isinstance(tarmoqlar, list) and all(not t.startswith(("127.", "169.254")) for t in tarmoqlar),
+        str(tarmoqlar))
+
 # ---------------------------------------------------------------- 6. video (ixtiyoriy)
 if "--video" in sys.argv:
     print("6. Sinov videosi: piksel va nisbiy chiziq bir xil sanaydimi")
