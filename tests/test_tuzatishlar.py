@@ -157,18 +157,19 @@ with tempfile.TemporaryDirectory() as vaqt:
         tekshir("bulut manzili sozlamaga yozildi", conf["railway_url"] == "https://sinov.example")
         tekshir("lokal bot tokeni bo'sh (bulut rejimi)", conf["telegram"]["token"] == "")
         tekshir("qoidalar profil bo'yicha", nomlar(conf["rules"]) == nomlar(dq))
-        tekshir("standart: faqat sanoq (odam rasmi va kassa kadri yozilmaydi)",
+        tekshir("standart: xaridor rasmi va kassa kadri yozilmaydi, hodim davomati qoladi",
                 (conf["odam_indeks"], conf["hodim_yuz"], conf["kadr_arxiv"])
-                == (False, False, False), str(conf))
+                == (False, True, False), str(conf))
         qurilma.config_yoz(soz2, None, {"nom": "dokon", "odam_indeks": True,
                                         "hodim_yuz": True, "kadr_arxiv": True})
         conf_i = yaml.safe_load(open("config.yaml", encoding="utf-8"))
         tekshir("profil so'rasa indeks/arxiv yoqiladi",
                 (conf_i["odam_indeks"], conf_i["hodim_yuz"], conf_i["kadr_arxiv"])
                 == (True, True, True), str(conf_i))
-        qurilma.config_yoz(soz2, None, {"nom": "dokon", "hodim_yuz": True})
+        qurilma.config_yoz(soz2, None, {"nom": "dokon", "hodim_yuz": False})
         conf_h = yaml.safe_load(open("config.yaml", encoding="utf-8"))
-        tekshir("indekssiz yuz tanish yoqilmaydi", conf_h["hodim_yuz"] is False)
+        tekshir("profil so'rasa davomat ham o'chadi",
+                (conf_h["odam_indeks"], conf_h["hodim_yuz"]) == (False, False))
         qurilma.config_yoz(soz2, None, {"nom": "dokon"})
         tekshir("o'zgarmasa qayta yozilmaydi",
                 qurilma.config_yoz(soz2, None, {"nom": "dokon"}) is False)
@@ -231,6 +232,55 @@ with tempfile.TemporaryDirectory() as vaqt:
     yoq = os.path.join(vaqt, "yoq.db")
     qoldiq_tozala(yoq, os.path.join(vaqt, "yoq_papka"), 14)
     tekshir("indeks hech qachon bo'lmagan bo'lsa baza yaratilmaydi", not os.path.exists(yoq))
+
+# ---------------------------------------------------------------- 4c. faqat hodim
+print("4c. Faqat hodim davomati: xaridor yozilmaydi")
+import numpy as np  # noqa: E402
+
+from storage.person_index import PersonIndex, TrackBuffer  # noqa: E402
+
+
+class _SoxtaHodimlar:
+    """Kesmaning birinchi pikseli 255 bo'lsa «Ali», aks holda notanish."""
+
+    def tani(self, img, chegara=None):
+        return ("Ali", 0.9) if int(img[0, 0, 0]) == 255 else (None, 0.1)
+
+
+with tempfile.TemporaryDirectory() as vaqt:
+    thumbs = os.path.join(vaqt, "thumbs")
+    pi = PersonIndex(os.path.join(vaqt, "o.db"), thumbs, faqat_hodim=True)
+    tb = TrackBuffer(pi, "zal", oraliq=8.0, hodimlar=_SoxtaHodimlar())
+    hodim_k = np.full((40, 20, 3), 255, np.uint8)
+    xaridor_k = np.zeros((40, 20, 3), np.uint8)
+    for t in (1000.0, 1009.0, 1018.0):
+        tb.yangila(1, None, hodim_k, 800, t)       # hodim
+        tb.yangila(2, None, xaridor_k, 800, t)     # xaridor
+    qatorlar = pi._conn.execute(
+        "SELECT hodim, length(emb), thumb FROM persons").fetchall()
+    tekshir("faqat hodim qatorlari yozildi (xaridor yo'q)",
+            qatorlar == [("Ali", 0, "")] * 3, str(qatorlar))
+    fayllar = [f for _, _, fs in os.walk(thumbs) for f in fs]
+    tekshir("diskka birorta rasm yozilmadi", fayllar == [], str(fayllar))
+    dav = pi.davomat(0, 2000)
+    tekshir("davomat: keldi/ketdi vaqti chiqadi",
+            len(dav) == 1 and (dav[0]["ism"], dav[0]["keldi"], dav[0]["ketdi"])
+            == ("Ali", 1000, 1018), str(dav))
+    tekshir("xaridor 'notanish' bo'lib sanaladi (xotirada)",
+            sum(1 for v in tb._t.values() if v.get("hodim") is None) == 1)
+    tekshir("rasm bo'yicha qidiruv bo'sh qaytadi (xato bermaydi)",
+            pi.qidir(np.ones(8, np.float32), 0, 2000) == [])
+    pi._conn.close()
+
+    # to'liq rejim avvalgidek: hamma odam rasm bilan yoziladi
+    pt = PersonIndex(os.path.join(vaqt, "t.db"), os.path.join(vaqt, "tt"))
+    tt = TrackBuffer(pt, "zal", oraliq=8.0, hodimlar=_SoxtaHodimlar())
+    e = np.ones(8, np.float32) / np.sqrt(8)
+    tt.yangila(1, e, hodim_k, 800, 1000.0)
+    tt.yangila(2, e, xaridor_k, 800, 1000.0)
+    n = pt._conn.execute("SELECT COUNT(*), SUM(thumb!='') FROM persons").fetchone()
+    tekshir("to'liq indeks rejimi o'zgarmadi (2 odam, 2 rasm)", tuple(n) == (2, 2), str(n))
+    pt._conn.close()
 
 # ---------------------------------------------------------------- 5. bulut va bot
 print("5. Bulut manzili va bot nomi")

@@ -85,8 +85,10 @@ There is no default server — nothing phones home.)*
    solishtiradi. Ikkalasini ham o'chirib qo'yish mumkin: `odam_indeks: false`,
    `hodim_yuz: false` — shunda tizim **faqat sanaydi**: bazaga sonlar tushadi
    (kirdi/chiqdi, navbat, har daqiqada kadrdagi eng ko'p odam soni), odam rasmi
-   diskka yozilmaydi. Qurilma rejimida standart aynan shu; `kadr_arxiv: false`
-   kassa kadrlarini ham yozmaydi.
+   diskka yozilmaydi. `odam_indeks: false` + `hodim_yuz: true` — sanoq va
+   hodimlar davomati: faqat ro'yxatdagi hodim tanilganda ism, vaqt va kamera
+   yoziladi (rasmsiz), xaridorlar haqida hech narsa saqlanmaydi. Qurilma
+   rejimida standart aynan shu; `kadr_arxiv: false` kassa kadrlarini ham yozmaydi.
 4. **Arzon.** Model — YOLO11n (eng kichik), CPU'da ~9.6 FPS. Har kadr uchun
    tashqi API to'lovi yo'q. Mijozning mini-PC'si (~$150–200) yetadi.
 5. **Koordinata kadr o'lchamiga bog'liq emas.** Chiziq va zona nisbiy (0..1)

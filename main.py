@@ -192,6 +192,11 @@ def run_camera(name, cfg, show, save, stop, db, engine, notifier, rasm, status,
                     if crop is None:
                         continue
                     area = int((box[2] - box[0]) * (box[3] - box[1]))
+                    if pindex.faqat_hodim:
+                        # faqat hodim davomati: ko'rinish vektori hisoblanmaydi,
+                        # kesma faqat xotirada — yuzni tanish uchun
+                        tbuf.yangila(int(tid), None, crop, area, now)
+                        continue
                     # embedding faqat yangi namuna kerak bo'lganda hisoblanadi
                     st = tbuf._t.get(int(tid))
                     kerak = st is None or now - st["yozildi"] >= tbuf.oraliq \
@@ -402,25 +407,34 @@ def main():
     arxiv = conf.get("arxiv", "kassa_arxiv")
     arxiv_kun = int(conf.get("arxiv_kun", 14))
 
-    # Odamlar indeksi (rasm bo'yicha qidirish uchun) — barcha kameralarda.
-    # O'chirilgan bo'lsa odamlarning rasmi/izi UMUMAN yozilmaydi — faqat sonlar.
+    # Odamlar haqida nima yoziladi — uch rejim:
+    #   odam_indeks: true            — hamma odam: kesma rasm + ko'rinish vektori
+    #                                  (rasm bo'yicha qidiruv uchun)
+    #   odam_indeks: false, hodim_yuz: true — FAQAT ro'yxatdagi hodim, yuzi
+    #                                  tanilganda: ism+vaqt+kamera (davomat).
+    #                                  Xaridorlar haqida hech narsa yozilmaydi.
+    #   ikkalasi ham false           — faqat sonlar
     pindex = None
     hodimlar = None
     indeks_yol = (conf.get("indeks_db", "odamlar.db"),
                   conf.get("indeks_thumbs", "odamlar_thumbs"))
-    if not conf.get("odam_indeks", True):
-        print("Faqat sanoq rejimi: odam rasmlari yozilmaydi, sonlar saqlanadi",
-              flush=True)
-    if conf.get("odam_indeks", True):
-        pindex = PersonIndex(*indeks_yol)
+    toliq = bool(conf.get("odam_indeks", True))
+    yuz = bool(conf.get("hodim_yuz", True))
+    if toliq or yuz:
+        pindex = PersonIndex(*indeks_yol, faqat_hodim=not toliq)
+    if toliq:
         print("Odamlar indeksi yoqilgan (rasm bo'yicha qidirish tayyor)",
               flush=True)
-        if conf.get("hodim_yuz", True):
-            from storage.employees import Employees
-            hodimlar = Employees(conf.get("hodim_db", "hodimlar.db"),
-                                 conf.get("hodim_rasm", "hodim_rasm"))
-            n = len(hodimlar.royxat())
-            print(f"Hodim yuz bazasi: {n} ta hodim ro'yxatda", flush=True)
+    else:
+        print("Faqat sanoq rejimi: xaridorlar rasmi yozilmaydi, sonlar saqlanadi"
+              + (" (hodimlar davomati yuz bo'yicha ishlaydi)" if yuz else ""),
+              flush=True)
+    if yuz:
+        from storage.employees import Employees
+        hodimlar = Employees(conf.get("hodim_db", "hodimlar.db"),
+                             conf.get("hodim_rasm", "hodim_rasm"))
+        n = len(hodimlar.royxat())
+        print(f"Hodim yuz bazasi: {n} ta hodim ro'yxatda", flush=True)
 
     stop = threading.Event()
     status = {}
