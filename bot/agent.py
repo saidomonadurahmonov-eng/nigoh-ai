@@ -206,8 +206,9 @@ class Agent:
         from vision import reid
         natija, xabar = [], None
         try:
-            if self.pindex is None:
-                raise RuntimeError("odamlar indeksi o'chirilgan")
+            if self.pindex is None or self.pindex.faqat_hodim:
+                raise RuntimeError("rasm bo'yicha qidiruv o'chirilgan "
+                                   "(xaridorlar rasmi yozilmaydi)")
             r = requests.get(f"{self.url}/agent/search_photo/{sid}",
                              headers=self.hdr, timeout=60)
             img = cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR)
@@ -305,6 +306,7 @@ class Agent:
                 kunlik.append({"kamera": cam, "kirdi": d["kirdi"],
                                "chiqdi": d["chiqdi"],
                                "navbat_max": d["navbat_max"],
+                               "kadrda_max": d.get("kadrda_max", 0),
                                "kutish_max": int(d["kutish_max"]),
                                "pik_soat": d["pik_soat"]})
             rows = self.db._q(

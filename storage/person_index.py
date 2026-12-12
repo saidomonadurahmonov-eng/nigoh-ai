@@ -20,7 +20,12 @@ import numpy as np
 
 
 class PersonIndex:
-    def __init__(self, path="odamlar.db", thumbs="odamlar_thumbs"):
+    def __init__(self, path="odamlar.db", thumbs="odamlar_thumbs",
+                 faqat_hodim=False):
+        # faqat_hodim: FAQAT yuzi tanilgan hodim yoziladi — rasm va ko'rinish
+        # vektorisiz, davomat uchun (kim, qachon, qaysi kamera). Tanilmagan
+        # odamlar (xaridorlar) haqida HECH NARSA saqlanmaydi.
+        self.faqat_hodim = faqat_hodim
         self.thumbs = thumbs
         os.makedirs(thumbs, exist_ok=True)
         self._lock = threading.Lock()
@@ -47,6 +52,17 @@ class PersonIndex:
     def qosh(self, ts, camera, track, emb, crop, area, hodim=None):
         """Bitta namunani indeksga qo'shadi (barmoq izi + kichik rasm).
         hodim: yuz tanilgan bo'lsa hodim ismi, aks holda None."""
+        if self.faqat_hodim:
+            if not hodim:
+                return None               # xaridor — yozilmaydi
+            with self._lock:
+                cur = self._conn.execute(
+                    "INSERT INTO persons (ts,camera,track,emb,thumb,area,hodim) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (int(ts), camera, int(track) if track is not None else None,
+                     b"", "", int(area), hodim))
+                self._conn.commit()
+            return cur.lastrowid
         when = dt.datetime.fromtimestamp(ts)
         d = os.path.join(self.thumbs, when.strftime("%Y%m%d"))
         os.makedirs(d, exist_ok=True)
@@ -75,7 +91,7 @@ class PersonIndex:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id,ts,camera,track,emb,thumb FROM persons "
-                "WHERE ts>=? AND ts<=? ORDER BY ts",
+                "WHERE ts>=? AND ts<=? AND length(emb)>0 ORDER BY ts",
                 (int(start_ts), int(end_ts))).fetchall()
         if not rows:
             return [], None
@@ -174,6 +190,27 @@ class PersonIndex:
                 shutil.rmtree(os.path.join(self.thumbs, d), ignore_errors=True)
 
 
+def qoldiq_tozala(path="odamlar.db", thumbs="odamlar_thumbs", kun=14):
+    """Indeks O'CHIRILGAN paytda ilgari yozilgan namunalarni muddati bo'yicha
+    o'chiradi (baza ochilmaydi/yaratilmaydi — fayl bo'lsagina tozalanadi)."""
+    if os.path.exists(path):
+        chegara = (dt.datetime.now() - dt.timedelta(days=kun)).timestamp()
+        conn = sqlite3.connect(path)
+        try:
+            conn.execute("DELETE FROM persons WHERE ts<?", (int(chegara),))
+            conn.commit()
+            if conn.execute("SELECT COUNT(*) FROM persons").fetchone()[0] == 0:
+                conn.execute("VACUUM")       # bo'shagan joyni diskka qaytaradi
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    eski = (dt.date.today() - dt.timedelta(days=kun)).strftime("%Y%m%d")
+    for d in os.listdir(thumbs) if os.path.isdir(thumbs) else []:
+        if d.isdigit() and d < eski:
+            shutil.rmtree(os.path.join(thumbs, d), ignore_errors=True)
+
+
 class TrackBuffer:
     """Kuzatilayotgan odamlar uchun vaqtinchalik xotira.
 
@@ -200,6 +237,8 @@ class TrackBuffer:
             st["korildi"] = now
             if area > st["area"]:     # sifatliroq kesma
                 st["emb"], st["crop"], st["area"] = emb, crop, area
+        if emb is None and st["emb"] is None and not self.index.faqat_hodim:
+            return False              # ko'rinish vektori hali yo'q — yozib bo'lmaydi
         if now - st["yozildi"] >= self.oraliq:
             st["yozildi"] = now
             # Yuz bo'yicha hodimni aniqlash (bir marta tanilsa, shu track uchun eslab qolamiz)

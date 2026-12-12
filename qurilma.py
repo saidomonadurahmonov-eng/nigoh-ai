@@ -32,7 +32,7 @@ for _oqim in (sys.stdout, sys.stderr):
         pass
 
 PAPKA = os.path.dirname(os.path.abspath(__file__))
-VERSIYA = 8
+VERSIYA = 9
 
 
 def _yonidagi(nom) -> str:
@@ -345,12 +345,21 @@ def config_yoz(sozlama, qoidalar=None, profil=None):
         cams[k.get("nom") or f"kamera{k['kanal']}"] = c
     kirish = next((k["nom"] for k in sozlama if k.get("vazifa") == "kirish"), None)
     kassa = next((k["nom"] for k in sozlama if k.get("vazifa") == "kassa"), None)
+    # FAQAT SANOQ (standart): xaridorlarning rasmi/izi va kassa kadrlari diskka
+    # yozilmaydi — faqat sonlar saqlanadi. Hodimlar davomati yuz bo'yicha
+    # ishlayveradi (ro'yxatdagi hodim tanilsa: ism+vaqt+kamera, rasmsiz).
+    # Bulut profil orqali o'zgartirishi mumkin:
+    #   {"odam_indeks": true, "kadr_arxiv": true}  — eski to'liq yozuv
+    #   {"hodim_yuz": false}                        — davomat ham o'chadi
+    p = profil or {}
     yangi = {
         "nvr": {"ip": nvr["ip"], "user": nvr["user"], "pass": nvr["pass"]},
         "cameras": cams,
         "telegram": {"token": "", "chat_id": "", "rasm": True},
         "db": "analitika.db", "arxiv": "kassa_arxiv", "arxiv_kun": 14,
-        "odam_indeks": True, "hodim_yuz": True,
+        "odam_indeks": p.get("odam_indeks") is True,
+        "hodim_yuz": p.get("hodim_yuz") is not False,
+        "kadr_arxiv": p.get("kadr_arxiv") is True,
         "railway_url": BULUT, "agent_secret": h.get("token", ""),
         "rules": qoidalar_yasa(sozlama, qoidalar, profil),
     }

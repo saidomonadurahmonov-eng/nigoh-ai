@@ -6,7 +6,8 @@ class Database:
     """SQLite ombori — faqat agregat raqamlar va hodisalar, video saqlanmaydi.
 
     metrics: har daqiqaga bitta qator (kirdi/chiqdi shu daqiqadagi delta,
-    navbat/kutish shu daqiqadagi maksimum).
+    navbat/kutish shu daqiqadagi maksimum, kadrda_max — shu daqiqada kadrda
+    bir vaqtda ko'ringan eng ko'p odam soni).
     events: alertlar tarixi.
     """
 
@@ -29,14 +30,22 @@ class Database:
             " camera TEXT NOT NULL,"
             " rule TEXT NOT NULL,"
             " message TEXT NOT NULL)")
+        # kadrda_max ustuni (eski bazalarga ham qo'shiladi)
+        cols = [r[1] for r in self._conn.execute("PRAGMA table_info(metrics)")]
+        if "kadrda_max" not in cols:
+            self._conn.execute(
+                "ALTER TABLE metrics ADD COLUMN kadrda_max INTEGER NOT NULL DEFAULT 0")
         self._conn.commit()
 
-    def yoz_metrika(self, ts, camera, kirdi, chiqdi, navbat_max, kutish_max):
+    def yoz_metrika(self, ts, camera, kirdi, chiqdi, navbat_max, kutish_max,
+                    kadrda_max=0):
         with self._lock:
             self._conn.execute(
-                "INSERT OR REPLACE INTO metrics VALUES (?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO metrics "
+                "(ts,camera,kirdi,chiqdi,navbat_max,kutish_max,kadrda_max) "
+                "VALUES (?,?,?,?,?,?,?)",
                 (int(ts), camera, int(kirdi), int(chiqdi),
-                 int(navbat_max), round(float(kutish_max), 1)))
+                 int(navbat_max), round(float(kutish_max), 1), int(kadrda_max)))
             self._conn.commit()
 
     def yoz_hodisa(self, ts, camera, rule, message):
@@ -55,10 +64,11 @@ class Database:
         eng ko'p navbat, eng uzoq kutish, va eng gavjum soat."""
         rows = self._q(
             "SELECT camera, SUM(kirdi), SUM(chiqdi), MAX(navbat_max), "
-            "MAX(kutish_max) FROM metrics WHERE ts>=? AND ts<? GROUP BY camera",
+            "MAX(kutish_max), MAX(kadrda_max) FROM metrics "
+            "WHERE ts>=? AND ts<? GROUP BY camera",
             (int(start_ts), int(end_ts)))
         out = {}
-        for cam, kirdi, chiqdi, nmax, kmax in rows:
+        for cam, kirdi, chiqdi, nmax, kmax, kadrda in rows:
             hh = self._q(
                 "SELECT CAST((ts%86400)/3600 AS INT) h, SUM(kirdi) s FROM metrics "
                 "WHERE ts>=? AND ts<? AND camera=? GROUP BY h ORDER BY s DESC LIMIT 1",
@@ -66,6 +76,7 @@ class Database:
             out[cam] = {
                 "kirdi": kirdi or 0, "chiqdi": chiqdi or 0,
                 "navbat_max": nmax or 0, "kutish_max": kmax or 0,
+                "kadrda_max": kadrda or 0,
                 "pik_soat": hh[0][0] if hh else None,
             }
         return out
