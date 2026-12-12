@@ -83,7 +83,10 @@ There is no default server — nothing phones home.)*
    kichik kesma surati va ko'rinish vektori **obyekt kompyuterida** 14 kun
    saqlanadi; yuz bo'yicha tanish faqat siz ro'yxatga kiritgan hodimlar bilan
    solishtiradi. Ikkalasini ham o'chirib qo'yish mumkin: `odam_indeks: false`,
-   `hodim_yuz: false`.
+   `hodim_yuz: false` — shunda tizim **faqat sanaydi**: bazaga sonlar tushadi
+   (kirdi/chiqdi, navbat, har daqiqada kadrdagi eng ko'p odam soni), odam rasmi
+   diskka yozilmaydi. Qurilma rejimida standart aynan shu; `kadr_arxiv: false`
+   kassa kadrlarini ham yozmaydi.
 4. **Arzon.** Model — YOLO11n (eng kichik), CPU'da ~9.6 FPS. Har kadr uchun
    tashqi API to'lovi yo'q. Mijozning mini-PC'si (~$150–200) yetadi.
 5. **Koordinata kadr o'lchamiga bog'liq emas.** Chiziq va zona nisbiy (0..1)

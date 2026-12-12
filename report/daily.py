@@ -42,6 +42,8 @@ def matn_yasa(db, sana, start_ts, end_ts):
         lines.append(f"   kirdi: {d['kirdi']}, chiqdi: {d['chiqdi']}")
         lines.append(f"   eng katta navbat: {d['navbat_max']}, "
                      f"eng uzoq kutish: {int(d['kutish_max'])}s")
+        if d.get("kadrda_max"):
+            lines.append(f"   kadrda bir vaqtda eng ko'p: {d['kadrda_max']} kishi")
         lines.append(f"   eng gavjum soat: {piks}")
     return "\n".join(lines)
 

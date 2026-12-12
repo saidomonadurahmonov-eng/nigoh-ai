@@ -174,6 +174,27 @@ class PersonIndex:
                 shutil.rmtree(os.path.join(self.thumbs, d), ignore_errors=True)
 
 
+def qoldiq_tozala(path="odamlar.db", thumbs="odamlar_thumbs", kun=14):
+    """Indeks O'CHIRILGAN paytda ilgari yozilgan namunalarni muddati bo'yicha
+    o'chiradi (baza ochilmaydi/yaratilmaydi — fayl bo'lsagina tozalanadi)."""
+    if os.path.exists(path):
+        chegara = (dt.datetime.now() - dt.timedelta(days=kun)).timestamp()
+        conn = sqlite3.connect(path)
+        try:
+            conn.execute("DELETE FROM persons WHERE ts<?", (int(chegara),))
+            conn.commit()
+            if conn.execute("SELECT COUNT(*) FROM persons").fetchone()[0] == 0:
+                conn.execute("VACUUM")       # bo'shagan joyni diskka qaytaradi
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    eski = (dt.date.today() - dt.timedelta(days=kun)).strftime("%Y%m%d")
+    for d in os.listdir(thumbs) if os.path.isdir(thumbs) else []:
+        if d.isdigit() and d < eski:
+            shutil.rmtree(os.path.join(thumbs, d), ignore_errors=True)
+
+
 class TrackBuffer:
     """Kuzatilayotgan odamlar uchun vaqtinchalik xotira.
 

@@ -157,12 +157,80 @@ with tempfile.TemporaryDirectory() as vaqt:
         tekshir("bulut manzili sozlamaga yozildi", conf["railway_url"] == "https://sinov.example")
         tekshir("lokal bot tokeni bo'sh (bulut rejimi)", conf["telegram"]["token"] == "")
         tekshir("qoidalar profil bo'yicha", nomlar(conf["rules"]) == nomlar(dq))
+        tekshir("standart: faqat sanoq (odam rasmi va kassa kadri yozilmaydi)",
+                (conf["odam_indeks"], conf["hodim_yuz"], conf["kadr_arxiv"])
+                == (False, False, False), str(conf))
+        qurilma.config_yoz(soz2, None, {"nom": "dokon", "odam_indeks": True,
+                                        "hodim_yuz": True, "kadr_arxiv": True})
+        conf_i = yaml.safe_load(open("config.yaml", encoding="utf-8"))
+        tekshir("profil so'rasa indeks/arxiv yoqiladi",
+                (conf_i["odam_indeks"], conf_i["hodim_yuz"], conf_i["kadr_arxiv"])
+                == (True, True, True), str(conf_i))
+        qurilma.config_yoz(soz2, None, {"nom": "dokon", "hodim_yuz": True})
+        conf_h = yaml.safe_load(open("config.yaml", encoding="utf-8"))
+        tekshir("indekssiz yuz tanish yoqilmaydi", conf_h["hodim_yuz"] is False)
+        qurilma.config_yoz(soz2, None, {"nom": "dokon"})
         tekshir("o'zgarmasa qayta yozilmaydi",
                 qurilma.config_yoz(soz2, None, {"nom": "dokon"}) is False)
         tekshir("profil o'zgarsa qayta yoziladi",
                 qurilma.config_yoz(soz2, None, {"nom": "jim"}) is True)
     finally:
         os.chdir(ILDIZ)
+
+# ---------------------------------------------------------------- 4b. faqat sanoq
+print("4b. Faqat sanoq: sonlar bazaga, rasm diskka emas")
+import sqlite3  # noqa: E402
+
+from storage.db import Database  # noqa: E402
+from storage.person_index import qoldiq_tozala  # noqa: E402
+
+with tempfile.TemporaryDirectory() as vaqt:
+    eski_db = os.path.join(vaqt, "eski.db")
+    c = sqlite3.connect(eski_db)            # kadrda_max ustunisiz eski baza
+    c.execute("CREATE TABLE metrics (ts INTEGER NOT NULL, camera TEXT NOT NULL,"
+              " kirdi INTEGER NOT NULL, chiqdi INTEGER NOT NULL,"
+              " navbat_max INTEGER NOT NULL, kutish_max REAL NOT NULL,"
+              " PRIMARY KEY (ts, camera))")
+    c.execute("INSERT INTO metrics VALUES (60,'zal',1,0,0,0)")
+    c.commit()
+    c.close()
+    db = Database(eski_db)
+    agg = asosiy.MinuteAgg(db, "zal")
+    for sek, kadrda in ((120, 2), (130, 5), (150, 3), (185, 1)):
+        agg.update(sek, 0, 0, 0, 0.0, kadrda)
+    agg.flush()
+    rep = db.hisobot(0, 10_000)["zal"]
+    tekshir("eski baza ochildi, eski qator saqlandi", rep["kirdi"] == 1, str(rep))
+    tekshir("daqiqadagi eng ko'p odam soni yozildi", rep["kadrda_max"] == 5, str(rep))
+    tekshir("har daqiqa alohida qator",
+            db._q("SELECT ts,kadrda_max FROM metrics WHERE ts>=120 ORDER BY ts")
+            == [(120, 5), (180, 1)])
+    db._conn.close()
+
+    # indeks o'chiq: ilgari yozilgan namunalar muddati o'tgach o'chadi
+    thumbs = os.path.join(vaqt, "thumbs")
+    eski_kun = (dt.date.today() - dt.timedelta(days=30)).strftime("%Y%m%d")
+    bugun = dt.date.today().strftime("%Y%m%d")
+    for k in (eski_kun, bugun):
+        os.makedirs(os.path.join(thumbs, k))
+        open(os.path.join(thumbs, k, "1.jpg"), "wb").write(b"x")
+    idb = os.path.join(vaqt, "odamlar.db")
+    c = sqlite3.connect(idb)
+    c.execute("CREATE TABLE persons (id INTEGER PRIMARY KEY, ts INTEGER, camera TEXT)")
+    import time as _t  # noqa: E402
+    c.execute("INSERT INTO persons (ts,camera) VALUES (?,?)", (int(_t.time()) - 30 * 86400, "zal"))
+    c.execute("INSERT INTO persons (ts,camera) VALUES (?,?)", (int(_t.time()), "zal"))
+    c.commit()
+    c.close()
+    qoldiq_tozala(idb, thumbs, 14)
+    c = sqlite3.connect(idb)
+    qoldi = c.execute("SELECT COUNT(*) FROM persons").fetchone()[0]
+    c.close()
+    tekshir("eski namuna rasmlari o'chdi, yangisi qoldi", os.listdir(thumbs) == [bugun])
+    tekshir("eski namuna qatorlari o'chdi", qoldi == 1, str(qoldi))
+    yoq = os.path.join(vaqt, "yoq.db")
+    qoldiq_tozala(yoq, os.path.join(vaqt, "yoq_papka"), 14)
+    tekshir("indeks hech qachon bo'lmagan bo'lsa baza yaratilmaydi", not os.path.exists(yoq))
 
 # ---------------------------------------------------------------- 5. bulut va bot
 print("5. Bulut manzili va bot nomi")

@@ -305,6 +305,7 @@ class Agent:
                 kunlik.append({"kamera": cam, "kirdi": d["kirdi"],
                                "chiqdi": d["chiqdi"],
                                "navbat_max": d["navbat_max"],
+                               "kadrda_max": d.get("kadrda_max", 0),
                                "kutish_max": int(d["kutish_max"]),
                                "pik_soat": d["pik_soat"]})
             rows = self.db._q(

@@ -48,8 +48,15 @@ kassa_kamera: kassa    # dalil videosi shu kameradan
 hisobot_soat: 21       # kunlik hisobot vaqti
 arxiv_kun: 14          # arxiv necha kun saqlanadi
 
+# Kassa kadr arxivi: kassada odam bo'lganda kadrlar JPEG bo'lib diskka yoziladi
+# (dalil videosi tez kesilishi uchun). false = yozilmaydi; video kerak bo'lsa
+# videoyozgichning o'z yozuvidan olinadi.
+kadr_arxiv: true
+
 # --- Odam qidiruv (rasm bo'yicha) va hodim yuz ID ---
-# Ikkalasi ham ixtiyoriy. Maxfiylik uchun o'chirib qo'yish mumkin: false
+# Ikkalasi ham ixtiyoriy. false = FAQAT SANOQ: odamlarning rasmi/izi umuman
+# yozilmaydi, bazaga faqat sonlar tushadi (kirdi/chiqdi, navbat, kadrdagi odam soni).
+# Qurilma rejimida (qurilma.py) standart — faqat sanoq.
 odam_indeks: true      # odamlarning tashqi ko'rinish "barmoq izi" (qidiruv uchun)
 indeks_kun: 14         # namunalar necha kun saqlanadi
 hodim_yuz: true        # ro'yxatdagi hodimlarni yuzidan tanish (davomat, "notanish")

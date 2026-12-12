@@ -22,7 +22,7 @@ from events.engine import RuleEngine
 from report import daily
 from storage import evidence
 from storage.db import Database
-from storage.person_index import PersonIndex, TrackBuffer
+from storage.person_index import PersonIndex, TrackBuffer, qoldiq_tozala
 from vision import reid
 from vision.detector import PersonTracker
 from vision.stream import FrameSource, ISAPIFrameSource, masked
@@ -72,7 +72,7 @@ def koord_piksel(cfg, w, h):
 
 
 class MinuteAgg:
-    """Daqiqalik agregat: kirdi/chiqdi delta, navbat/kutish maksimumi."""
+    """Daqiqalik agregat: kirdi/chiqdi delta, navbat/kutish/kadrdagi odam maksimumi."""
 
     def __init__(self, db, camera):
         self.db = db
@@ -82,26 +82,28 @@ class MinuteAgg:
         self.kirdi = self.chiqdi = 0
         self.navbat_max = 0
         self.kutish_max = 0.0
+        self.kadrda_max = 0
 
-    def update(self, now, kirdi, chiqdi, navbat, kutish):
+    def update(self, now, kirdi, chiqdi, navbat, kutish, kadrda=0):
         minute = int(now // 60) * 60
         if self.minute is None:
             self.minute, self.k0, self.c0 = minute, kirdi, chiqdi
         elif minute != self.minute:
             self.db.yoz_metrika(self.minute, self.camera,
                                 kirdi - self.k0, chiqdi - self.c0,
-                                self.navbat_max, self.kutish_max)
+                                self.navbat_max, self.kutish_max, self.kadrda_max)
             self.minute, self.k0, self.c0 = minute, kirdi, chiqdi
-            self.navbat_max, self.kutish_max = 0, 0.0
+            self.navbat_max, self.kutish_max, self.kadrda_max = 0, 0.0, 0
         self.kirdi, self.chiqdi = kirdi, chiqdi
         self.navbat_max = max(self.navbat_max, navbat)
         self.kutish_max = max(self.kutish_max, kutish)
+        self.kadrda_max = max(self.kadrda_max, kadrda)
 
     def flush(self):
         if self.minute is not None:
             self.db.yoz_metrika(self.minute, self.camera,
                                 self.kirdi - self.k0, self.chiqdi - self.c0,
-                                self.navbat_max, self.kutish_max)
+                                self.navbat_max, self.kutish_max, self.kadrda_max)
 
 
 def annotate(frame, det, cfg, line, zone, navbat, kutish, box_ann, label_ann):
@@ -179,7 +181,8 @@ def run_camera(name, cfg, show, save, stop, db, engine, notifier, rasm, status,
                          if tbuf is not None and hodimlar is not None else 0),
         }
         status[name].update(metrics)
-        agg.update(now, metrics["kirdi"], metrics["chiqdi"], navbat, kutish)
+        agg.update(now, metrics["kirdi"], metrics["chiqdi"], navbat, kutish,
+                   metrics["kadrda"])
 
         # Odamlar indeksi: barmoq izi + kichik rasm (rasm bo'yicha qidirish uchun)
         if tbuf is not None and det.tracker_id is not None and len(det):
@@ -276,7 +279,7 @@ def watchdog(status, notifier, db, stop):
 
 
 def scheduler(db, tg, kirish_kamera, hisobot_soat, arxiv, arxiv_kun, stop,
-              pindex=None, indeks_kun=14):
+              pindex=None, indeks_kun=14, indeks_yol=None):
     """Har kuni belgilangan soatda hisobot yuboradi + eski arxivni tozalaydi."""
     import datetime as dt
     oxirgi = None
@@ -293,11 +296,15 @@ def scheduler(db, tg, kirish_kamera, hisobot_soat, arxiv, arxiv_kun, stop,
                 evidence.tozala(arxiv, arxiv_kun)      # eski dalil kadrlarini o'chir
             except Exception:
                 pass
-            if pindex is not None:
-                try:
+            try:
+                if pindex is not None:
                     pindex.tozala(indeks_kun)          # eski odam namunalarini o'chir
-                except Exception:
-                    pass
+                elif indeks_yol:
+                    # Indeks o'chirilgan: ilgari yozilgan namunalar ham muddati
+                    # o'tgach o'chsin — diskda abadiy qolib ketmasin.
+                    qoldiq_tozala(*indeks_yol, indeks_kun)
+            except Exception:
+                pass
         for _ in range(60):          # ~1 daqiqada bir tekshiradi
             if stop.is_set():
                 return
@@ -395,12 +402,17 @@ def main():
     arxiv = conf.get("arxiv", "kassa_arxiv")
     arxiv_kun = int(conf.get("arxiv_kun", 14))
 
-    # Odamlar indeksi (rasm bo'yicha qidirish uchun) — barcha kameralarda
+    # Odamlar indeksi (rasm bo'yicha qidirish uchun) — barcha kameralarda.
+    # O'chirilgan bo'lsa odamlarning rasmi/izi UMUMAN yozilmaydi — faqat sonlar.
     pindex = None
     hodimlar = None
+    indeks_yol = (conf.get("indeks_db", "odamlar.db"),
+                  conf.get("indeks_thumbs", "odamlar_thumbs"))
+    if not conf.get("odam_indeks", True):
+        print("Faqat sanoq rejimi: odam rasmlari yozilmaydi, sonlar saqlanadi",
+              flush=True)
     if conf.get("odam_indeks", True):
-        pindex = PersonIndex(conf.get("indeks_db", "odamlar.db"),
-                             conf.get("indeks_thumbs", "odamlar_thumbs"))
+        pindex = PersonIndex(*indeks_yol)
         print("Odamlar indeksi yoqilgan (rasm bo'yicha qidirish tayyor)",
               flush=True)
         if conf.get("hodim_yuz", True):
@@ -417,7 +429,10 @@ def main():
         save = args.save
         if save and len(cams) > 1:
             save = f"{name}_{save}"
-        cam_arxiv = arxiv if name == kassa_kamera else None
+        # kadr_arxiv: false — kassa kadrlari diskka yozilmaydi (video kerak
+        # bo'lsa agent uni videoyozgichning o'z yozuvidan oladi).
+        cam_arxiv = arxiv if (name == kassa_kamera
+                              and conf.get("kadr_arxiv", True)) else None
         cam_index = pindex if cfg.get("indeks", True) else None
         t = threading.Thread(
             target=run_camera,
@@ -445,7 +460,7 @@ def main():
     hisobot_soat = int(conf.get("hisobot_soat", 21))
     threading.Thread(target=scheduler,
                      args=(db, tg, kirish_kamera, hisobot_soat, arxiv, arxiv_kun,
-                           stop, pindex, int(conf.get("indeks_kun", 14))),
+                           stop, pindex, int(conf.get("indeks_kun", 14)), indeks_yol),
                      daemon=True).start()
     print(f"Kunlik hisobot har kuni soat {hisobot_soat}:00 da", flush=True)
 
